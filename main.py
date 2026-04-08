@@ -1,4 +1,5 @@
 import os
+import requests  # 푸시 알림 전송을 위해 추가
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, EmailStr
 from supabase import create_client, Client
@@ -35,7 +36,6 @@ class NoticeCreate(BaseModel):
 class NoticeSyncRequest(BaseModel):
     notices: List[NoticeCreate]
 
-# --- 회원가입 및 유저 관리용 신규 모델 ---
 class SendCodeRequest(BaseModel):
     email: EmailStr
 
@@ -51,6 +51,11 @@ class ProfileUpdateRequest(BaseModel):
 class SubscriptionUpdateRequest(BaseModel):
     user_id: str
     category_ids: List[int] 
+
+# --- [신규] 디바이스 토큰 저장을 위한 모델 ---
+class DeviceTokenRequest(BaseModel):
+    user_id: str
+    expo_push_token: str
 
 
 # ==========================================
@@ -72,7 +77,6 @@ def send_verification_code(request: SendCodeRequest):
         raise HTTPException(status_code=400, detail="서강대학교 도메인(@sogang.ac.kr) 이메일만 가입 가능합니다.")
     
     try:
-        # Supabase를 통해 해당 이메일로 6자리 OTP 발송
         supabase.auth.sign_in_with_otp({"email": request.email})
         return {"message": "인증번호가 이메일로 발송되었습니다."}
     except Exception as e:
@@ -82,14 +86,11 @@ def send_verification_code(request: SendCodeRequest):
 def verify_code(request: VerifyCodeRequest):
     """[프론트 2단계-2] 사용자가 입력한 인증번호를 확인하고 가입 처리를 합니다."""
     try:
-        # Supabase에 인증번호 확인 요청
         res = supabase.auth.verify_otp(
             {"email": request.email, "token": request.code, "type": "email"}
         )
-        
         user_id = res.user.id
         
-        # profiles 테이블에 유저가 없다면 빈 껍데기 생성 (있다면 무시)
         supabase.table("profiles").upsert({
             "id": user_id,
             "email": request.email
@@ -122,10 +123,8 @@ def update_profile(request: ProfileUpdateRequest):
 def update_subscriptions(request: SubscriptionUpdateRequest):
     """[프론트 4단계] 사용자가 선택한 구독 카테고리를 저장하거나 수정합니다."""
     try:
-        # 1. 기존 구독 내역 삭제 (초기화)
         supabase.table("user_subscriptions").delete().eq("user_id", request.user_id).execute()
         
-        # 2. 새로 넘어온 카테고리 목록 삽입
         if request.category_ids:
             insert_data = [
                 {"user_id": request.user_id, "category_id": cat_id} 
@@ -137,11 +136,25 @@ def update_subscriptions(request: SubscriptionUpdateRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"구독 설정 저장 실패: {str(e)}")
 
+# --- [신규] 디바이스 토큰 등록 API ---
+@app.post("/users/me/device", tags=["User"])
+def register_device(request: DeviceTokenRequest):
+    """앱 실행 시 Expo Push Token을 DB에 등록합니다."""
+    try:
+        supabase.table("user_devices").upsert({
+            "user_id": request.user_id,
+            "expo_push_token": request.expo_push_token,
+            "updated_at": "now()"
+        }).execute()
+        return {"message": "디바이스 토큰이 성공적으로 등록되었습니다."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"토큰 등록 실패: {str(e)}")
+
 
 # ----------------- Notices -----------------
 @app.get("/notices", tags=["Notices"])
 def get_notices(category_id: Optional[int] = None, limit: int = 20):
-    """DB에서 공지사항을 최신순으로 가져옵니다. 카테고리 필터링이 가능합니다."""
+    """DB에서 공지사항을 최신순으로 가져옵니다."""
     query = supabase.table("notices").select("*").order("published_date", desc=True).limit(limit)
     
     if category_id:
@@ -152,19 +165,40 @@ def get_notices(category_id: Optional[int] = None, limit: int = 20):
 
 @app.post("/notices/sync", tags=["Notices"])
 def sync_notices(request: NoticeSyncRequest):
-    """크롤링 팀에서 보내준 데이터를 DB에 적재합니다. 중복(origin_url)은 무시됩니다."""
+    """데이터 적재 후 구독자에게 알림을 전송합니다."""
     inserted_count = 0
     skipped_count = 0
 
     for notice in request.notices:
         try:
+            # 1. DB 적재
             data = notice.model_dump() 
             data['published_date'] = data['published_date'].isoformat() 
-            
             supabase.table("notices").insert(data).execute()
             inserted_count += 1
             
-            # TODO: 구독자에게 Expo Push 날리는 로직 추가
+            # 2. 푸시 알림 발송 로직
+            # 해당 카테고리를 구독 중인 유저 ID 조회
+            subs = supabase.table("user_subscriptions").select("user_id").eq("category_id", notice.category_id).execute()
+            user_ids = [s["user_id"] for s in subs.data]
+            
+            if user_ids:
+                # 유저들의 푸시 토큰 조회
+                devices = supabase.table("user_devices").select("expo_push_token").in_("user_id", user_ids).execute()
+                tokens = [d["expo_push_token"] for d in devices.data if d.get("expo_push_token")]
+                
+                if tokens:
+                    expo_url = "https://exp.host/--/api/v2/push/send"
+                    # Expo 서버는 최대 100개씩 묶어서 보내는 것을 권장하므로 간단하게 구현
+                    payload = [
+                        {
+                            "to": token,
+                            "title": f"새로운 공지가 올라왔어요!",
+                            "body": notice.title,
+                            "data": {"url": notice.origin_url}
+                        } for token in tokens
+                    ]
+                    requests.post(expo_url, json=payload)
             
         except Exception as e:
             skipped_count += 1
