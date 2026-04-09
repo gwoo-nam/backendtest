@@ -1,5 +1,5 @@
 import os
-import requests  # 푸시 알림 전송을 위해 추가
+import requests  
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, EmailStr
 from supabase import create_client, Client
@@ -52,7 +52,7 @@ class SubscriptionUpdateRequest(BaseModel):
     user_id: str
     category_ids: List[int] 
 
-# --- [신규] 디바이스 토큰 저장을 위한 모델 ---
+
 class DeviceTokenRequest(BaseModel):
     user_id: str
     expo_push_token: str
@@ -136,7 +136,7 @@ def update_subscriptions(request: SubscriptionUpdateRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"구독 설정 저장 실패: {str(e)}")
 
-# --- [신규] 디바이스 토큰 등록 API ---
+
 @app.post("/users/me/device", tags=["User"])
 def register_device(request: DeviceTokenRequest):
     """앱 실행 시 Expo Push Token을 DB에 등록합니다."""
