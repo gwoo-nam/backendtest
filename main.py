@@ -102,6 +102,9 @@ def verify_code(request: VerifyCodeRequest):
             "access_token": res.session.access_token
         }
     except Exception as e:
+        # 👈 [추가] 서버 콘솔에 진짜 에러 원인을 출력하게 만듭니다.
+        print(f"🚨 [Verify 에러 진짜 원인]: {str(e)}") 
+        
         raise HTTPException(status_code=400, detail="인증번호가 일치하지 않거나 만료되었습니다.")
 
 
