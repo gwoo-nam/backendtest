@@ -6,6 +6,7 @@ from supabase import create_client, Client
 from dotenv import load_dotenv
 from typing import List, Optional
 from datetime import date
+from fastapi.middleware.cors import CORSMiddleware
 
 # 1. 환경변수(.env) 불러오기 및 Supabase 연결
 load_dotenv()
@@ -19,6 +20,14 @@ app = FastAPI(
     title="서강대 공지사항 알리미 API",
     description="크롤링 데이터 적재 및 앱 클라이언트 제공용 API",
     version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # 모든 주소에서의 접근을 허용합니다 (테스트 시 가장 편함)
+    allow_credentials=True,
+    allow_methods=["*"],  # GET, POST, PUT 등 모든 방식을 허용합니다
+    allow_headers=["*"],  # 모든 헤더를 허용합니다
 )
 
 # ==========================================
