@@ -15,6 +15,19 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
+
+def send_discord_alert(message: str):
+    """디스코드 채널로 긴급 에러 알림을 보냅니다."""
+    if not DISCORD_WEBHOOK_URL:
+        return # URL이 없으면 그냥 스킵
+    
+    payload = {"content": f"🚨 **[백엔드 에러 발생]**\n{message}"}
+    try:
+        requests.post(DISCORD_WEBHOOK_URL, json=payload)
+    except Exception as e:
+        print(f"디스코드 웹훅 발송 실패: {e}")
+
 # 2. FastAPI 앱 초기화
 app = FastAPI(
     title="서강대 공지사항 알리미 API",
@@ -214,6 +227,11 @@ def sync_notices(request: NoticeSyncRequest):
             
         except Exception as e:
             skipped_count += 1
+            error_msg = f"📌 **대상**: {notice.title}\n❗ **원인**: {str(e)}"
+            
+            # 👈 여기서 디스코드로 비명을 지릅니다!
+            send_discord_alert(error_msg)
+            
             print(f"Skip: {notice.title} (Reason: {str(e)})")
 
     return {
